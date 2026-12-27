@@ -1,0 +1,35 @@
+name: Bridge checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: '3.12'
+          - os: windows-latest
+            python: '3.13'
+          - os: ubuntu-24.04
+            python: '3.12'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build and install the wheel
+        shell: bash
+        run: |
+          python -m pip wheel --no-deps . -w dist
+          python -m pip install dist/*.whl 'pytest>=8,<10'
+      - name: Verify installed entry points and simulated clients
+        shell: bash
+        run: |
+          codex-antigravity-mcp --help
+          python -I -m pytest -o pythonpath= -p no:cacheprovider -q tests

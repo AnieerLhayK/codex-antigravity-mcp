@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "codex-agy-family": {
+      "command": "codex-antigravity-mcp",
+      "args": ["--role", "antigravity", "--project", "C:/Example/project"]
+    }
+  }
+}

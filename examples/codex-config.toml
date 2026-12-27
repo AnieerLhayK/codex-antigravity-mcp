@@ -1,0 +1,3 @@
+[mcp_servers.codex-agy-family]
+command = "codex-antigravity-mcp"
+args = ["--role", "codex"]

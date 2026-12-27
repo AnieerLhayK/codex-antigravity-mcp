@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-antigravity-mcp"
+version = "0.1.0"
+description = "Connect Codex and Antigravity CLI and desktop sessions over local MCP"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["mcp>=1.12,<2"]
+
+[project.scripts]
+codex-antigravity-mcp = "codex_agy_family.server:main"
+codex-agy-inbox = "codex_agy_family.daemon:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+addopts = "-p no:cacheprovider"
