@@ -80,3 +80,37 @@ def test_proposal_rejects_unlisted_file(tmp_path, monkeypatch):
     for name in ("../out", ".git/config", "missing", str(tmp_path / "a")):
         with pytest.raises(PermissionError):
             server.checked_file(tmp_path, name)
+
+
+@pytest.mark.parametrize("role", ["codex", "antigravity"])
+def test_paired_channel(role):
+    import hashlib
+    import secrets
+    import uuid
+    from unittest.mock import patch
+    from mcp.server.fastmcp.exceptions import ToolError
+    from codex_agy_family import paired
+
+    peer = str(uuid.uuid4())
+    code = secrets.token_hex(16)
+    app = paired.create(role, peer, hashlib.sha256(code.encode()).hexdigest())
+    tool, = app._tool_manager.list_tools()
+    assert set(tool.parameters["properties"]) == {"message", "pair_code"}
+
+    def call(key, content):
+        return asyncio.run(app._tool_manager.call_tool(tool.name, {"pair_code": key, "message": content}))
+
+    with patch.object(paired.client, "send_message", return_value={"status": "replied"}) as send, \
+            patch.object(paired.codex_queue, "queue_message", return_value={"status": "queued"}) as queue:
+        for key, content in [("wrong", "ping"), (code, code), (code, " ")]:
+            with pytest.raises(ToolError):
+                call(key, content)
+        send.assert_not_called()
+        queue.assert_not_called()
+        call(code, "ping")
+        if role == "codex":
+            send.assert_called_once_with(peer, "ping", wait_for_reply=True, timeout_sec=90)
+            queue.assert_not_called()
+        else:
+            queue.assert_called_once_with(peer, "ping", resume=False, auto_start_daemon=False)
+            send.assert_not_called()

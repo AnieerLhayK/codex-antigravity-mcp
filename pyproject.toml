@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codex-antigravity-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Connect Codex and Antigravity CLI and desktop sessions over local MCP"
 readme = "README.md"
 requires-python = ">=3.11"

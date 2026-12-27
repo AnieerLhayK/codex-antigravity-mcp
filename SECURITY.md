@@ -14,4 +14,10 @@ sandboxing. This depends on the client enforcing its flags.
 Desktop discovery exposes metadata. Named grants allow sending messages and
 reading replies. Receiving agents can use their own privileges. Avoid automatic
 forwarding. Protect queue and log directories from other users. Remove grants
-and restart both processes to revoke. Report issues privately without transcripts.
+and restart both processes to revoke standard desktop access.
+
+The optional [paired server](docs/desktop.md) has independent authorization.
+Its code grants access to the fixed recipient to anyone who knows the code.
+Removing standard desktop grants alone does not revoke the paired channel.
+Disable the paired server or remove its configuration and restart it on both
+clients. Report issues privately without transcripts or pairing material.
