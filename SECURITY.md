@@ -16,6 +16,8 @@ reading replies. Receiving agents can use their own privileges. Avoid automatic
 forwarding. Protect queue and log directories from other users. Remove grants
 and restart both processes to revoke standard desktop access.
 
+The guided installer writes persistent entries named family-pair. Use a private
+terminal and trusted local config directories. Never paste codes into issues.
 The optional [paired server](docs/desktop.md) has independent authorization.
 Its code grants access to the fixed recipient to anyone who knows the code.
 Removing standard desktop grants alone does not revoke the paired channel.

@@ -13,7 +13,24 @@ CLIs and desktop clients.
 | Codex | Antigravity CLI | agy_cli_send |
 | Codex | Antigravity desktop | agy_gui_list_conversations, agy_gui_send_message, agy_gui_get_receipt |
 
-## Install on Windows
+## Pair two desktops on Windows
+
+Use Python 3.12 or 3.13 in a permanent install directory. Install and sign
+in to both desktop clients and the native Codex CLI. From a release checkout
+run these commands in a private PowerShell window. Use python if py is absent.
+
+    py -3.12 -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install .
+    .\.venv\Scripts\family-pair.exe pair
+
+Enter one disposable Codex thread UUID and one Antigravity conversation UUID.
+Give each sender only its own code. Enable Family Pair in Antigravity and
+reload both clients when idle. Run the check below, then follow the
+[challenge and revocation guide](docs/desktop.md).
+
+    .\.venv\Scripts\family-pair.exe doctor
+
+## Optional CLI setup
 
 Use Python 3.12 or 3.13. Install and sign into each client separately.
 From a reviewed checkout of this repository run

@@ -5,7 +5,24 @@
 从 Antigravity 发起 Codex 代码审查，或从 Codex 请 Antigravity 提供另一种意见。
 本地 stdio MCP 服务提供九个工具，支持命令行委托、桌面会话投递和回复查询。
 
-## Windows 安装
+## Windows 双端配对
+
+请在长期保留的目录解压 Release 源码，安装并登录两个桌面端及原生 Codex CLI。
+在私密 PowerShell 窗口中进入该目录，使用 Python 3.12 或 3.13。
+如未安装 py 启动器，请用对应版本的 python 替换 py -3.12。
+
+    py -3.12 -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install .
+    .\.venv\Scripts\family-pair.exe pair
+
+依次输入专用 Codex 线程和 Antigravity 会话的 UUID。每个发送方只拿自己的码。
+在 Antigravity 启用 Family Pair，空闲时重新加载两个客户端。执行下方自检，
+再按[桌面指南](docs/desktop.md)完成挑战验证。更换配对用 pair --rotate，
+撤销时需移除两端的 family-pair 配置并停用收件服务。
+
+    .\.venv\Scripts\family-pair.exe doctor
+
+## 可选的命令行安装
 
 分别安装并登录客户端。在审核过的仓库版本中使用 Python 3.12 或 3.13 执行
 

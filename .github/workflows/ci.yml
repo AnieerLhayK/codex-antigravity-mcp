@@ -32,4 +32,6 @@ jobs:
         shell: bash
         run: |
           codex-antigravity-mcp --help
+          family-pair pair --help
+          family-pair doctor --help
           python -I -m pytest -o pythonpath= -p no:cacheprovider -q tests

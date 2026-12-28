@@ -420,6 +420,7 @@ class AgyInboxDaemon:
     """Dispatch inbox messages in FIFO order per conversation."""
 
     access = None
+    pair_only = False
 
     def __init__(
         self,
@@ -505,7 +506,12 @@ class AgyInboxDaemon:
             self._last_ls_error = "ConversationService not configured"
             return []
         try:
-            items = self.conv_client.list_conversations(page_size=30)
+            if self.pair_only:
+                peer, = self.access.conversations
+                self.conv_client.get_conversation(peer)
+                items = [{"id": peer}]
+            else:
+                items = self.conv_client.list_conversations(page_size=30)
             self._last_ls_ok_at = utc_now_iso()
             self._last_ls_error = None
             atomic_write_json(
@@ -1115,6 +1121,9 @@ def main() -> int:
 
     try:
         daemon.access = access
+        daemon.pair_only = os.environ.get("FAMILY_PAIR_ONLY") == "1"
+        if daemon.pair_only and len(access.conversations) != 1:
+            raise ValueError("Pair mode requires exactly one recipient")
         daemon.run_forever()
     finally:
         lock.release()
