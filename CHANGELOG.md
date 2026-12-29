@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+Support MCP Python SDK 1.x (1.12 or newer) and 2.x across the main server,
+paired channels and desktop discovery. Return structured results from both
+paired tools. Test installed wheels with both SDK majors on Windows and Linux.
+
 ## 0.1.2
 
 Added Windows desktop pairing, code rotation and a read-only doctor command.

@@ -13,6 +13,22 @@ CLIs and desktop clients.
 | Codex | Antigravity CLI | agy_cli_send |
 | Codex | Antigravity desktop | agy_gui_list_conversations, agy_gui_send_message, agy_gui_get_receipt |
 
+## SDK compatibility
+
+Version 0.1.3 supports MCP Python SDK 1.12 through 1.x and 2.x. To upgrade
+from a reviewed release checkout, use the same virtual environment as your
+clients. Choose one command if you need a specific SDK major.
+
+    .\.venv\Scripts\python.exe -m pip install --upgrade . "mcp>=1.12,<2"
+    .\.venv\Scripts\python.exe -m pip install --upgrade . "mcp>=2,<3"
+
+For the original MCP 1.12.0 release, install with both `"mcp==1.12.0"` and
+`"pydantic>=2.11,<2.12"` in the same command. That SDK imports a Pydantic
+helper removed in later releases.
+
+Reload both clients and restart the inbox when idle. Existing pairs keep
+their configuration. Run family-pair doctor to check them.
+
 ## Pair two desktops on Windows
 
 Use Python 3.12 or 3.13 in a permanent install directory. Install and sign

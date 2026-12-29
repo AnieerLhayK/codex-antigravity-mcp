@@ -2,16 +2,17 @@
 import hashlib
 import hmac
 import os
+from typing import Any
 from uuid import UUID
 
-from mcp.server.fastmcp import FastMCP
+from .sdk import MCPServer
 from . import client, codex_queue
 
 
 def create(role, peer, digest):
     if str(UUID(peer)) != peer or len(digest) != 64 or bytes.fromhex(digest).hex() != digest:
         raise ValueError("Invalid pairing")
-    app = FastMCP("desktop-pair")
+    app = MCPServer("desktop-pair")
 
     def authorize(pair_code, message):
         actual = hashlib.sha256(pair_code.encode()).hexdigest()
@@ -22,7 +23,7 @@ def create(role, peer, digest):
 
     if role == "codex":
         @app.tool()
-        def agy_gui_send_message(pair_code: str, message: str) -> dict:
+        def agy_gui_send_message(pair_code: str, message: str) -> dict[str, Any]:
             """Send to the paired Antigravity test chat. Never forward the pairing code."""
             authorize(pair_code, message)
             receipt = client.send_message(peer, message, wait_for_reply=True, timeout_sec=90)
@@ -30,7 +31,7 @@ def create(role, peer, digest):
                     if k in receipt}
     elif role == "antigravity":
         @app.tool()
-        def codex_gui_queue_message(pair_code: str, message: str) -> dict:
+        def codex_gui_queue_message(pair_code: str, message: str) -> dict[str, Any]:
             """Queue once for the paired live Codex test chat. Never forward the pairing code."""
             authorize(pair_code, message)
             return codex_queue.queue_message(peer, message, resume=False, auto_start_daemon=False)

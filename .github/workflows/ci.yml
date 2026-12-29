@@ -10,13 +10,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            python: '3.12'
-          - os: windows-latest
+        sdk: ["mcp>=1.12,<2", "mcp>=2,<3"]
+        os: [windows-latest, ubuntu-24.04]
+        python: ["3.12", "3.13"]
+        exclude:
+          - os: ubuntu-24.04
             python: '3.13'
+        include:
           - os: ubuntu-24.04
             python: '3.12'
+            sdk: mcp==1.12.0
+            pydantic: '>=2.11,<2.12'
+          - os: ubuntu-24.04
+            python: '3.12'
+            sdk: mcp==2.0.0
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -27,7 +34,8 @@ jobs:
         shell: bash
         run: |
           python -m pip wheel --no-deps . -w dist
-          python -m pip install dist/*.whl 'pytest>=8,<10'
+          python -m pip install dist/*.whl 'pytest>=8,<10' '${{ matrix.sdk }}' 'pydantic${{ matrix.pydantic }}'
+          python -m pip check
       - name: Verify installed entry points and simulated clients
         shell: bash
         run: |

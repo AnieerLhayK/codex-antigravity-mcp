@@ -36,3 +36,22 @@ def test_stdio_discovery(tmp_path):
                     assert len(tools) == count
                     assert all(tool.name.startswith(prefix) for tool in tools)
     asyncio.run(asyncio.wait_for(discover(), timeout=60))
+
+
+def test_doctor_discovers_both_paired_servers(tmp_path):
+    import asyncio
+    import hashlib
+    import secrets
+    import sys
+    from uuid import uuid4
+    from codex_agy_family import setup
+
+    paths = tmp_path / "config.toml", tmp_path / "mcp.json", tmp_path / "sidecar.json"
+    digests = {role: hashlib.sha256(secrets.token_bytes(32)).hexdigest() for role in setup.TOOLS}
+    configs = setup.entries(paths, str(uuid4()), str(uuid4()), digests, sys.executable, sys.executable)
+    for cfg, name in zip(configs, setup.TOOLS.values()):
+        if not sys.flags.isolated:
+            cfg["args"].remove("-I")
+            cfg["env"]["PYTHONPATH"] = str(Path(server.__file__).resolve().parents[1])
+            cfg["env"]["PYTHONDONTWRITEBYTECODE"] = "1"
+        assert asyncio.run(asyncio.wait_for(setup.discover(cfg, name), timeout=30))

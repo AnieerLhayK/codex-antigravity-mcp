@@ -5,6 +5,19 @@
 从 Antigravity 发起 Codex 代码审查，或从 Codex 请 Antigravity 提供另一种意见。
 本地 stdio MCP 服务提供九个工具，支持命令行委托、桌面会话投递和回复查询。
 
+## SDK 兼容性
+
+0.1.3 支持 MCP Python SDK 1.12 及以上的 1.x 版本和 2.x。升级时请进入已审查的
+发行版源码目录，使用客户端原有的虚拟环境。需要指定主版本时，选择下列一条命令。
+
+    .\.venv\Scripts\python.exe -m pip install --upgrade . "mcp>=1.12,<2"
+    .\.venv\Scripts\python.exe -m pip install --upgrade . "mcp>=2,<3"
+
+若必须使用 MCP 1.12.0，请在同一条安装命令里指定 `"mcp==1.12.0"` 和
+`"pydantic>=2.11,<2.12"`。该版本依赖较新 Pydantic 已移除的内部函数。
+
+空闲时重新加载两端客户端并重启收件服务。已有配对可以保留，用 family-pair doctor 自检。
+
 ## Windows 双端配对
 
 请在长期保留的目录解压 Release 源码，安装并登录两个桌面端及原生 Codex CLI。

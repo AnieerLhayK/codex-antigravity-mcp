@@ -9,10 +9,15 @@ from codex_agy_family import server, tools
 from codex_agy_family.access import Access
 
 
+def payload(result):
+    # 1.x returns a content/payload tuple, 2.x a CallToolResult.
+    return result[1] if isinstance(result, tuple) else result.structured_content
+
+
 def test_role_and_capabilities(tmp_path, monkeypatch):
     service = server.Standalone(project=tmp_path)
-    assert len(tools.create_mcp_server(service, role="codex")._tool_manager.list_tools()) == 4
-    assert len(tools.create_mcp_server(service, role="antigravity")._tool_manager.list_tools()) == 5
+    assert len(asyncio.run(tools.create_mcp_server(service, role="codex").list_tools())) == 4
+    assert len(asyncio.run(tools.create_mcp_server(service, role="antigravity").list_tools())) == 5
     access = Access(True, frozenset({"thread-a"}), frozenset({"conversation-a"}))
     for call in (Access().require_desktop, lambda: access.require_conversation("other"),
                  lambda: access.require_thread("other"), lambda: access.require_thread("thread-a", "remote")):
@@ -48,7 +53,7 @@ def test_all_nine_tools(tmp_path, monkeypatch):
         assert kwargs["cwd"] == tmp_path.resolve()
         return response()
     monkeypatch.setattr(tools.agy_cli, "send_prompt", agy)
-    manager = tools.create_mcp_server(service, access=access)._tool_manager
+    app = tools.create_mcp_server(service, access=access)
     cases = {
         "codex_cli_discuss_and_review": {"prompt":"review"},
         "codex_cli_implement": {"plan":"edit","record_id":"local","worktree":str(tmp_path),
@@ -61,10 +66,10 @@ def test_all_nine_tools(tmp_path, monkeypatch):
         "agy_gui_send_message": {"conversation_id":"conversation-a","content":"hi"},
         "agy_gui_get_receipt": {"msg_id":"message1"},
     }
-    assert set(cases) == {tool.name for tool in manager.list_tools()}
+    assert set(cases) == {tool.name for tool in asyncio.run(app.list_tools())}
     async def run():
         for name, args in cases.items():
-            result = await manager.call_tool(name, args)
+            result = payload(await app.call_tool(name, args))
             assert result["status"] in ("ok","applied")
     asyncio.run(run())
     assert (tmp_path / "a").read_text() == "new"
@@ -88,17 +93,20 @@ def test_paired_channel(role):
     import secrets
     import uuid
     from unittest.mock import patch
-    from mcp.server.fastmcp.exceptions import ToolError
+    try:
+        from mcp.server.mcpserver.exceptions import ToolError
+    except ModuleNotFoundError:
+        from mcp.server.fastmcp.exceptions import ToolError
     from codex_agy_family import paired
 
     peer = str(uuid.uuid4())
     code = secrets.token_hex(16)
     app = paired.create(role, peer, hashlib.sha256(code.encode()).hexdigest())
-    tool, = app._tool_manager.list_tools()
-    assert set(tool.parameters["properties"]) == {"message", "pair_code"}
+    tool, = asyncio.run(app.list_tools())
+    assert set(tool.model_dump(by_alias=True)["inputSchema"]["properties"]) == {"message", "pair_code"}
 
     def call(key, content):
-        return asyncio.run(app._tool_manager.call_tool(tool.name, {"pair_code": key, "message": content}))
+        return asyncio.run(app.call_tool(tool.name, {"pair_code": key, "message": content}))
 
     with patch.object(paired.client, "send_message", return_value={"status": "replied"}) as send, \
             patch.object(paired.codex_queue, "queue_message", return_value={"status": "queued"}) as queue:
@@ -107,7 +115,7 @@ def test_paired_channel(role):
                 call(key, content)
         send.assert_not_called()
         queue.assert_not_called()
-        call(code, "ping")
+        assert payload(call(code, "ping"))["status"] == ("replied" if role == "codex" else "queued")
         if role == "codex":
             send.assert_called_once_with(peer, "ping", wait_for_reply=True, timeout_sec=90)
             queue.assert_not_called()

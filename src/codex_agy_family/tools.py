@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any, Literal
-from mcp.server.fastmcp import Context, FastMCP
+from .sdk import Context, MCPServer
 from . import agy_cli, codex_queue, client as agy_gui_client
 from .access import Access
 
@@ -29,13 +29,13 @@ def create_mcp_server(
     role: FamilyRole = "all",
     codex_bin: str | None = None,
     agy_bin: str | None = None,
-) -> FastMCP:
-    """Create the unified `codex-agy-family` FastMCP server scoped by `role`."""
+) -> MCPServer:
+    """Create the unified `codex-agy-family` MCP server scoped by `role`."""
     access = access or Access()
     if role not in ("all", "antigravity", "codex"):
         raise ValueError(f"Unsupported role: {role!r}")
 
-    mcp = FastMCP("codex-agy-family", instructions=_FAMILY_INSTRUCTIONS + instructions)
+    mcp = MCPServer("codex-agy-family", instructions=_FAMILY_INSTRUCTIONS + instructions)
 
     if role in ("all", "antigravity"):
         if service is None:
