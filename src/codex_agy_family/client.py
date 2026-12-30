@@ -19,6 +19,9 @@ SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$")
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 ALLOWED_MODELS = {"flash_lite", "flash", "pro"}
+ALLOWED_SENDERS = {"codex", "agy"}
+RELAY_MARKER_RE = re.compile(r"\[from-(?:agy|codex)\b[^\]]*\]", re.IGNORECASE)
+MAX_AGY_RELAY_HOPS = 1
 RESERVED_WINDOWS_NAMES = {
     "CON", "PRN", "AUX", "NUL",
     *(f"COM{i}" for i in range(1, 10)),
@@ -196,9 +199,24 @@ def send_message(
     wait_for_reply: bool = False,
     timeout_sec: float = 120.0,
     base_dir: Path | None = None,
+    sender: str = "codex",
+    source_conversation_id: str | None = None,
+    require_idle: bool = False,
+    hop: int = 1,
+    max_hops: int = 1,
 ) -> dict[str, Any]:
     try:
         _validate_id(conversation_id, CONVERSATION_ID_RE, "conversation_id")
+        if not isinstance(sender, str) or sender not in ALLOWED_SENDERS:
+            raise ValueError(f"Invalid sender: {sender!r}")
+        if not isinstance(require_idle, bool):
+            raise ValueError("require_idle must be a boolean")
+        if isinstance(hop, bool) or not isinstance(hop, int) or hop < 1:
+            raise ValueError("hop must be a positive integer")
+        if isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 1:
+            raise ValueError("max_hops must be a positive integer")
+        if source_conversation_id is not None:
+            _validate_id(source_conversation_id, CONVERSATION_ID_RE, "source_conversation_id")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("content must be a non-empty string")
         if "\x00" in content:
@@ -219,6 +237,35 @@ def send_message(
     except ValueError as exc:
         return {"status": "validation_error", "error": str(exc)}
 
+    effective_source = source_conversation_id
+    if sender == "agy":
+        if effective_source is None:
+            env_cid = (os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip()
+            if env_cid and CONVERSATION_ID_RE.fullmatch(env_cid) and env_cid.upper() not in RESERVED_WINDOWS_NAMES:
+                effective_source = env_cid
+        if effective_source and effective_source == conversation_id:
+            return {
+                "status": "loop_blocked",
+                "conversation_id": conversation_id,
+                "delivered": False,
+                "error": "Cannot send a message to the calling conversation itself.",
+            }
+        effective_max_hops = min(max_hops, MAX_AGY_RELAY_HOPS)
+        if hop > effective_max_hops:
+            return {
+                "status": "loop_blocked",
+                "conversation_id": conversation_id,
+                "delivered": False,
+                "error": f"Multi-hop relay blocked (hop={hop} exceeds max_hops={effective_max_hops}).",
+            }
+        if RELAY_MARKER_RE.search(normalized_content):
+            return {
+                "status": "loop_blocked",
+                "conversation_id": conversation_id,
+                "delivered": False,
+                "error": "Automated forwarding or multi-hop relay is blocked (existing relay tag detected).",
+            }
+
     root = resolve_base_dir(base_dir)
     health = check_health(root)
     if not health["healthy"]:
@@ -227,6 +274,23 @@ def send_message(
             "error": health["reason"],
             "health": health,
         }
+
+    if require_idle:
+        snapshot = list_conversations(root)
+        snap_age = snapshot.get("snapshot_age_sec")
+        if snap_age is not None and snap_age <= 15.0:
+            for item in snapshot.get("conversations") or ():
+                if isinstance(item, dict) and item.get("id") == conversation_id:
+                    state = item.get("run_state") or ""
+                    if state and state != "RUN_STATE_IDLE":
+                        return {
+                            "status": "target_busy",
+                            "conversation_id": conversation_id,
+                            "run_state": state,
+                            "delivered": False,
+                            "error": f"Target conversation is not idle ({state}); delivery skipped.",
+                        }
+                    break
 
     now = datetime.now(timezone.utc)
     msg_id = f"msg_{now.strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
@@ -244,6 +308,14 @@ def send_message(
         "created_at": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
         "expires_at": expires_at,
     }
+    if sender != "codex":
+        req["sender"] = sender
+        req["hop"] = hop
+        req["max_hops"] = min(max_hops, MAX_AGY_RELAY_HOPS)
+    if effective_source:
+        req["source_conversation_id"] = effective_source
+    if require_idle:
+        req["require_idle"] = True
     if normalized_title:
         req["title"] = normalized_title
     if model:
@@ -272,6 +344,8 @@ def send_message(
         "delivery_unknown",
         "post_delivery_error",
         "send_failed",
+        "target_busy",
+        "loop_blocked",
         "expired",
         "delivery_unknown_after_restart",
         "error",

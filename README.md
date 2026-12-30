@@ -12,10 +12,27 @@ CLIs and desktop clients.
 | Antigravity | Codex desktop | codex_gui_list_threads, codex_gui_queue_message, codex_gui_get_latest_reply |
 | Codex | Antigravity CLI | agy_cli_send |
 | Codex | Antigravity desktop | agy_gui_list_conversations, agy_gui_send_message, agy_gui_get_receipt |
+| Antigravity (opt-in `FAMILY_AGY_PEER=1`) | IDLE Antigravity desktop (allowlist or `FAMILY_CONFIRM=client`) | agy_gui_list_conversations, agy_gui_send_message, agy_gui_get_receipt |
+
+## Client-confirmed setup (no static UUID allowlist)
+
+To enable Antigravity-to-Antigravity and Codex-to-Antigravity desktop delivery
+without hand-editing config files, run the one-time installer in a private
+PowerShell window:
+
+    .\.venv\Scripts\family-pair.exe peer-install
+
+This installs a separate `family-confirm` entry alongside any existing
+`family-pair` setup with `FAMILY_CONFIRM=client`. `agy_gui_send_message`
+advertises `destructiveHint: true` so your MCP client displays its native
+in-chat approval card before each send (keep the tool set to "Ask" in your
+client settings). Remove it anytime with:
+
+    .\.venv\Scripts\family-pair.exe peer-remove
 
 ## SDK compatibility
 
-Version 0.1.3 supports MCP Python SDK 1.12 through 1.x and 2.x. To upgrade
+Version 0.2.1 supports MCP Python SDK 1.12 through 1.x and 2.x. To upgrade
 from a reviewed release checkout, use the same virtual environment as your
 clients. Choose one command if you need a specific SDK major.
 

@@ -21,7 +21,7 @@ def test_stdio_discovery(tmp_path):
     from mcp.client.stdio import stdio_client
 
     async def discover():
-        for role, count, prefix in (("codex", 4, "agy_"), ("antigravity", 5, "codex_")):
+        for role, count, prefix in (("codex", 4, "agy_"), ("antigravity", 6, "codex_")):
             params = StdioServerParameters(
                 command=sys.executable,
                 args=["-m", "codex_agy_family.server", "--role", role, "--project", str(tmp_path)],

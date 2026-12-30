@@ -23,3 +23,10 @@ Its code grants access to the fixed recipient to anyone who knows the code.
 Removing standard desktop grants alone does not revoke the paired channel.
 Disable the paired server or remove its configuration and restart it on both
 clients. Report issues privately without transcripts or pairing material.
+
+The optional `family-confirm` mode (`family-pair peer-install`,
+`FAMILY_CONFIRM=client`) replaces manual static UUID allowlists by relying on
+your MCP client's native in-chat tool approval card (`agy_gui_send_message`
+declares `readOnlyHint=false, destructiveHint=true`). Keep the send tool set to
+"Ask" in your client settings; any explicit `FAMILY_AGY_CONVERSATIONS` list
+still acts as an upper bound. Remove it anytime with `family-pair peer-remove`.

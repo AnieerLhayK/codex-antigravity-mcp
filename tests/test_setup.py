@@ -138,3 +138,63 @@ def test_wizard(pair, monkeypatch, capsys):
 def test_invalid_id(value):
     with pytest.raises(setup.SetupError):
         setup.canonical(value)
+
+
+def test_peer_remove_preserves_custom_sidecar(pair):
+    paths, _ = pair
+    worker = paths[1].parent / "sidecars" / setup.CONFIRM_NAME / "sidecar.json"
+    worker.parent.mkdir(parents=True, exist_ok=True)
+    worker.write_text(json.dumps({"display_name": "Family Confirm", "args": ["custom"]}))
+    before = worker.read_bytes()
+    with pytest.raises(setup.SetupError, match="refusing removal"):
+        setup.peer_remove((paths[0], paths[1], worker))
+    assert worker.read_bytes() == before
+
+
+def test_peer_install_and_remove_coexist_with_family_pair(pair, monkeypatch):
+    paths, entries = pair
+    setup.install(paths, entries)
+    peer_paths = (paths[0], paths[1], paths[1].parent / "sidecars" / setup.CONFIRM_NAME / "sidecar.json")
+    # Default confirm_mode is "client" (native MCP chat approval card, no Tk popup).
+    configs = setup.peer_entries(
+        peer_paths,
+        Path(sys.executable),
+        Path(sys.executable),
+    )
+    setup.peer_install(peer_paths, configs)
+
+    codex_cfg = setup.tomlkit.parse(peer_paths[0].read_text(encoding="utf-8"))
+    agy_cfg = json.loads(peer_paths[1].read_text(encoding="utf-8"))
+    sidecar = json.loads(peer_paths[2].read_text(encoding="utf-8"))
+
+    # Existing family-pair entry stays untouched; family-confirm is separate.
+    assert setup.NAME in codex_cfg["mcp_servers"]
+    assert setup.CONFIRM_NAME in codex_cfg["mcp_servers"]
+    assert setup.NAME in agy_cfg["mcpServers"]
+    assert setup.CONFIRM_NAME in agy_cfg["mcpServers"]
+
+    codex_env = codex_cfg["mcp_servers"][setup.CONFIRM_NAME]["env"]
+    agy_env = agy_cfg["mcpServers"][setup.CONFIRM_NAME]["env"]
+    assert codex_env["FAMILY_CONFIRM"] == "client"
+    assert "FAMILY_AGY_CONVERSATIONS" not in codex_env
+    assert agy_env["FAMILY_AGY_PEER"] == "1"
+    assert agy_env["FAMILY_CONFIRM"] == "client"
+    assert sidecar["env"]["FAMILY_CONFIRM"] == "client"
+
+    # Re-running without --replace fails closed.
+    with pytest.raises(setup.SetupError):
+        setup.peer_install(peer_paths, configs)
+
+    # Re-running with replace_existing=True updates cleanly.
+    setup.peer_install(peer_paths, configs, replace_existing=True)
+
+    # peer_remove cleans up family-confirm without disturbing family-pair.
+    assert setup.peer_remove(peer_paths) is True
+    codex_after = setup.tomlkit.parse(peer_paths[0].read_text(encoding="utf-8"))
+    agy_after = json.loads(peer_paths[1].read_text(encoding="utf-8"))
+    assert setup.CONFIRM_NAME not in codex_after["mcp_servers"]
+    assert setup.CONFIRM_NAME not in agy_after["mcpServers"]
+    assert setup.NAME in codex_after["mcp_servers"]
+    assert setup.NAME in agy_after["mcpServers"]
+    assert not peer_paths[2].exists()
+    assert setup.peer_remove(peer_paths) is False

@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import queue
 import re
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -549,3 +552,250 @@ def queue_message(
         "stdout": stdout,
         "stderr": stderr,
     }
+
+
+def _close_proc(proc: subprocess.Popen[Any], reader_thread: threading.Thread) -> None:
+    if proc.stdin is not None:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3.0)
+    reader_thread.join(timeout=1.0)
+
+
+def _rpc_start_thread_stdio(
+    exe: str,
+    *,
+    formatted_msg: str,
+    cwd: str | None,
+    model: str | None,
+    wait_for_reply: bool,
+    timeout_sec: float,
+) -> dict[str, Any]:
+    """Create a persisted Codex thread and start its first turn via `codex app-server --stdio`."""
+    proc = subprocess.Popen(
+        [exe, "app-server", "--stdio"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=build_codex_env(),
+    )
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        finally:
+            lines.put(None)
+
+    reader_thread = threading.Thread(target=_reader, daemon=True)
+    reader_thread.start()
+    deadline = time.monotonic() + timeout_sec
+    hand_off_to_bg = False
+
+    def _send(payload: dict[str, Any]) -> None:
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        proc.stdin.flush()
+
+    def _next_msg(label: str) -> dict[str, Any]:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"codex app-server --stdio timed out waiting for {label}")
+            try:
+                raw = lines.get(timeout=min(remaining, 1.0))
+            except queue.Empty:
+                continue
+            if raw is None:
+                err_text = proc.stderr.read().strip() if proc.stderr is not None else ""
+                raise RuntimeError(
+                    f"codex app-server --stdio closed before {label}"
+                    + (f": {err_text}" if err_text else "")
+                )
+            text = raw.strip()
+            if not text:
+                continue
+            try:
+                msg = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(msg, dict):
+                return msg
+
+    def _recv_id(expected_id: int) -> dict[str, Any]:
+        while True:
+            msg = _next_msg(f"rpc id={expected_id}")
+            if msg.get("id") == expected_id:
+                if "error" in msg and msg["error"] is not None:
+                    raise RuntimeError(f"JSON-RPC error on id={expected_id}: {msg['error']}")
+                return msg
+
+    try:
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"clientInfo": {"name": "codex-agy-family", "version": "0.2.1"}},
+            }
+        )
+        _recv_id(1)
+        _send({"jsonrpc": "2.0", "method": "initialized"})
+
+        thread_params: dict[str, Any] = {"ephemeral": False}
+        if cwd is not None:
+            thread_params["cwd"] = cwd
+        if model is not None:
+            thread_params["model"] = model
+        _send({"jsonrpc": "2.0", "id": 2, "method": "thread/start", "params": thread_params})
+        thread_resp = _recv_id(2)
+        thread_result = thread_resp.get("result") if isinstance(thread_resp.get("result"), dict) else {}
+        thread_obj = thread_result.get("thread") if isinstance(thread_result.get("thread"), dict) else {}
+        thread_id = str(thread_obj.get("id") or "").strip()
+        if not thread_id:
+            raise RuntimeError("codex app-server thread/start did not return a thread id")
+
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "turn/start",
+                "params": {
+                    "threadId": thread_id,
+                    "input": [{"type": "text", "text": formatted_msg}],
+                },
+            }
+        )
+        turn_resp = _recv_id(3)
+        turn_result = turn_resp.get("result") if isinstance(turn_resp.get("result"), dict) else {}
+        turn_obj = turn_result.get("turn") if isinstance(turn_result.get("turn"), dict) else {}
+        turn_id = str(turn_obj.get("id") or "").strip() or None
+
+        if wait_for_reply:
+            reply_text: str | None = None
+            while True:
+                msg = _next_msg("turn/completed")
+                method = msg.get("method")
+                params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+                if method == "item/completed":
+                    item = params.get("item") if isinstance(params.get("item"), dict) else {}
+                    if item.get("type") == "agentMessage" and isinstance(item.get("text"), str):
+                        reply_text = item["text"]
+                elif method == "turn/completed":
+                    break
+            return {
+                "status": "completed",
+                "thread": thread_id,
+                "turn_id": turn_id,
+                "reply": reply_text,
+                "cwd": thread_result.get("cwd") or cwd,
+                "model": thread_result.get("model") or model,
+            }
+
+        def _drain_bg() -> None:
+            try:
+                while True:
+                    raw = lines.get()
+                    if raw is None:
+                        break
+                    text = raw.strip()
+                    if not text:
+                        continue
+                    try:
+                        evt = json.loads(text)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(evt, dict) and evt.get("method") == "turn/completed":
+                        break
+            finally:
+                _close_proc(proc, reader_thread)
+
+        hand_off_to_bg = True
+        threading.Thread(target=_drain_bg, daemon=True).start()
+        return {
+            "status": "started",
+            "thread": thread_id,
+            "turn_id": turn_id,
+            "cwd": thread_result.get("cwd") or cwd,
+            "model": thread_result.get("model") or model,
+        }
+    finally:
+        if not hand_off_to_bg:
+            _close_proc(proc, reader_thread)
+
+
+def start_thread(
+    message: str,
+    *,
+    cwd: str | None = None,
+    model: str | None = None,
+    wait_for_reply: bool = False,
+    auto_start_daemon: bool = True,
+    timeout_sec: float = 60.0,
+    codex_bin: str | None = None,
+) -> dict[str, Any]:
+    """Start a new Codex Desktop thread and send an initial `[from-agy]` message."""
+    try:
+        formatted_msg = _format_agy_message(message)
+        if not isinstance(wait_for_reply, bool):
+            raise ValueError("wait_for_reply must be a boolean")
+        if not isinstance(auto_start_daemon, bool):
+            raise ValueError("auto_start_daemon must be a boolean")
+        clean_cwd: str | None = None
+        if cwd is not None:
+            if not isinstance(cwd, str) or "\x00" in cwd or "\r" in cwd or "\n" in cwd:
+                raise ValueError("cwd must be a valid directory string")
+            stripped_cwd = cwd.strip()
+            if not stripped_cwd or stripped_cwd.startswith("-"):
+                raise ValueError("cwd must be a valid directory string")
+            resolved_cwd = Path(stripped_cwd).resolve()
+            if not resolved_cwd.is_dir():
+                raise ValueError(f"cwd directory does not exist: {stripped_cwd}")
+            clean_cwd = str(resolved_cwd)
+        clean_model: str | None = None
+        if model is not None:
+            if not isinstance(model, str) or "\x00" in model or "\r" in model or "\n" in model:
+                raise ValueError("model must be a valid string")
+            stripped_model = model.strip()
+            if not stripped_model or stripped_model.startswith("-"):
+                raise ValueError("model must be a valid string")
+            clean_model = stripped_model
+        if isinstance(timeout_sec, bool) or not isinstance(timeout_sec, (int, float)) or not math.isfinite(timeout_sec):
+            raise ValueError("timeout_sec must be a finite number")
+        clamped_timeout = max(5.0, min(float(timeout_sec), 180.0))
+    except ValueError as exc:
+        return {"status": "validation_error", "error": str(exc)}
+
+    try:
+        exe = resolve_native_codex_binary(codex_bin)
+    except FileNotFoundError as exc:
+        return {"status": "binary_not_found", "error": str(exc)}
+    except ValueError as exc:
+        return {"status": "validation_error", "error": str(exc)}
+
+    try:
+        return _rpc_start_thread_stdio(
+            exe,
+            formatted_msg=formatted_msg,
+            cwd=clean_cwd,
+            model=clean_model,
+            wait_for_reply=wait_for_reply,
+            timeout_sec=clamped_timeout,
+        )
+    except TimeoutError as exc:
+        return {"status": "timeout", "error": str(exc)}
+    except (OSError, RuntimeError) as exc:
+        return {"status": "failed", "error": str(exc)}

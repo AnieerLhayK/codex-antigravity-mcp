@@ -138,11 +138,33 @@ def validate_model(model: Any) -> str | None:
     raise ValueError(f"Invalid model value: {model!r}")
 
 
-def make_turn_marker(msg_id: str) -> str:
+ALLOWED_SENDERS = {"codex", "agy"}
+RELAY_MARKER_RE = re.compile(r"\[from-(?:agy|codex)\b[^\]]*\]", re.IGNORECASE)
+MAX_AGY_RELAY_HOPS = 1
+
+
+def make_turn_marker(msg_id: str, sender: str = "codex", hop: int = 1) -> str:
+    if sender == "agy":
+        return f"[from-agy id={msg_id} hop={hop}]"
     return f"[from-codex id={msg_id}]"
 
 
-def format_codex_message(content: Any, msg_id: str) -> tuple[str, str]:
+def format_codex_message(
+    content: Any,
+    msg_id: str,
+    *,
+    sender: str = "codex",
+    hop: int = 1,
+    max_hops: int = 1,
+) -> tuple[str, str]:
+    if sender not in ALLOWED_SENDERS:
+        raise ValueError(f"Unsupported sender: {sender!r}")
+    if isinstance(hop, bool) or not isinstance(hop, int) or hop < 1:
+        raise ValueError("hop must be a positive integer")
+    if isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 1:
+        raise ValueError("max_hops must be a positive integer")
+    if sender == "agy" and hop > min(max_hops, MAX_AGY_RELAY_HOPS):
+        raise ValueError(f"Multi-hop relay blocked (hop={hop}, max_hops={min(max_hops, MAX_AGY_RELAY_HOPS)})")
     if not isinstance(content, str):
         raise ValueError("Message content must be a string")
     _check_no_nul(content, "content")
@@ -151,7 +173,13 @@ def format_codex_message(content: Any, msg_id: str) -> tuple[str, str]:
         raise ValueError("Message content must not be empty")
     if len(stripped) > MAX_CONTENT_CHARS:
         raise ValueError(f"Message content exceeds {MAX_CONTENT_CHARS} chars")
-    marker = make_turn_marker(msg_id)
+    marker = make_turn_marker(msg_id, sender=sender, hop=hop)
+    if sender == "agy":
+        body = stripped[len(marker):].strip() if stripped.startswith(marker) else stripped
+        if not body:
+            raise ValueError("Message content must not be empty")
+        if RELAY_MARKER_RE.search(body):
+            raise ValueError("Automated forwarding or multi-hop relay is blocked")
     if stripped.startswith(marker):
         return stripped, marker
     return f"{marker} {stripped}", marker
@@ -728,7 +756,25 @@ class AgyInboxDaemon:
             return parsed
 
         parsed["conversation_id"] = validate_conversation_id(req.get("conversation_id"))
-        formatted, marker = format_codex_message(req.get("content"), stem_id)
+        sender = req.get("sender", "codex")
+        if not isinstance(sender, str) or sender not in ALLOWED_SENDERS:
+            raise ValueError(f"Unsupported sender: {sender!r}")
+        hop = req.get("hop", 1)
+        max_hops = req.get("max_hops", 1)
+        source_conv = req.get("source_conversation_id")
+        if source_conv is not None:
+            source_conv = validate_conversation_id(source_conv)
+            if sender == "agy" and source_conv == parsed["conversation_id"]:
+                raise ValueError("Self-send to calling conversation is not allowed")
+        require_idle = req.get("require_idle", False)
+        if not isinstance(require_idle, bool):
+            raise ValueError("require_idle must be a boolean")
+        formatted, marker = format_codex_message(
+            req.get("content"), stem_id, sender=sender, hop=hop, max_hops=max_hops
+        )
+        parsed["sender"] = sender
+        parsed["source_conversation_id"] = source_conv
+        parsed["require_idle"] = require_idle
         parsed["formatted_content"] = formatted
         parsed["turn_marker"] = marker
 
@@ -804,7 +850,64 @@ class AgyInboxDaemon:
 
             conversation_id = parsed["conversation_id"]
             if self.access is not None:
-                self.access.require_conversation(conversation_id)
+                if parsed.get("sender") == "agy":
+                    self.access.require_agy_peer(conversation_id)
+                else:
+                    self.access.require_conversation(conversation_id)
+            if parsed.get("require_idle"):
+                if not self.conv_client.is_configured():
+                    atomic_write_json(
+                        out_path,
+                        {
+                            "msg_id": msg_id,
+                            "conversation_id": conversation_id,
+                            "status": "error",
+                            "terminal": True,
+                            "delivered": False,
+                            "error": "Cannot verify target idle state: ConversationService is not configured.",
+                            "started_at": started_at,
+                            "completed_at": utc_now_iso(),
+                        },
+                    )
+                    receipt_persisted = True
+                    return
+                try:
+                    conv_resp = self.conv_client.get_conversation(conversation_id)
+                    conv_obj = (conv_resp.get("conversation") or conv_resp) if isinstance(conv_resp, dict) else {}
+                    current_state = str((conv_obj.get("state") or {}).get("runState") or "")
+                except Exception as exc:
+                    atomic_write_json(
+                        out_path,
+                        {
+                            "msg_id": msg_id,
+                            "conversation_id": conversation_id,
+                            "status": "error",
+                            "terminal": True,
+                            "delivered": False,
+                            "error": f"Failed to verify target idle state before dispatch: {exc}",
+                            "started_at": started_at,
+                            "completed_at": utc_now_iso(),
+                        },
+                    )
+                    receipt_persisted = True
+                    return
+                if current_state != "RUN_STATE_IDLE":
+                    atomic_write_json(
+                        out_path,
+                        {
+                            "msg_id": msg_id,
+                            "conversation_id": conversation_id,
+                            "status": "target_busy",
+                            "terminal": True,
+                            "delivered": False,
+                            "run_state": current_state,
+                            "error": f"Target conversation is not idle ({current_state or 'unknown'}); delivery skipped.",
+                            "started_at": started_at,
+                            "completed_at": utc_now_iso(),
+                        },
+                    )
+                    receipt_persisted = True
+                    return
             full_path, compact_path = resolve_transcript_paths(self.app_data_dir, conversation_id)
             baseline_step = read_baseline_step_index(full_path, compact_path)
 

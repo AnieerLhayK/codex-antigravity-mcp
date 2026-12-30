@@ -35,11 +35,36 @@ disable Family Pair, remove its sidecar registration and both family-pair
 server entries including their env sections, then reload both clients.
 Protect local queue files, logs and chat histories as sensitive data.
 
+## Client-confirmed messaging (no UUID allowlists)
+
+To avoid editing `mcp_config.json` or `config.toml` with conversation UUIDs,
+install the separate `family-confirm` service once:
+
+    .\.venv\Scripts\family-pair.exe peer-install
+
+Enable **Family Confirm** under Antigravity Sidecars and reload both clients.
+`agy_gui_send_message` advertises `destructiveHint: true` and `readOnlyHint:
+false` so Antigravity / Codex renders its native in-chat tool approval card
+before each send (keep the send tool set to "Ask" in your client settings).
+Self-send blocking requires a known source conversation ID. Set
+`ANTIGRAVITY_CONVERSATION_ID` to the current conversation ID if the client
+does not supply it. Single-hop `[from-agy id=... hop=1]` loop blocking, live
+`RUN_STATE_IDLE` checks, and session-scoped receipt ownership are enforced
+automatically. Remove it cleanly anytime with `family-pair peer-remove` (leaves
+`family-pair` and other MCP entries untouched).
+
 ## Manual desktop access
 
 1. Set FAMILY_DESKTOP=1 in the launch environment for discovery.
 2. Set FAMILY_CODEX_THREADS and FAMILY_AGY_CONVERSATIONS to comma-separated
    exact IDs and restart the server. Choose disposable conversations first.
+   To allow an Antigravity desktop conversation (`--role antigravity`) to send
+   single-hop `[from-agy]` messages to other allowlisted IDLE Antigravity
+   conversations, also set `FAMILY_AGY_PEER=1` in both the Antigravity MCP
+   server and the `codex-agy-inbox` worker environment. Self-sends are blocked
+   when the source conversation ID is known. Forwarding
+   existing `[from-agy]`/`[from-codex]` tags, and sending to non-IDLE targets
+   are blocked automatically.
 3. For Antigravity run codex-agy-inbox with the same grants and set
    ANTIGRAVITY_AGENTAPI_EXE to the executable supporting agentapi send-message.
    Use the same AGY_INBOX_DIR in both processes. The default is

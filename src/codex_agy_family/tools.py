@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any, Literal
 from .sdk import Context, MCPServer
 from . import agy_cli, codex_queue, client as agy_gui_client
 from .access import Access
+
+try:
+    from mcp.types import ToolAnnotations
+except ImportError:  # pragma: no cover - fallback for older stubs
+    ToolAnnotations = None  # type: ignore[assignment]
 
 ReviewKind = Literal["debate", "defensive_review", "followup"]
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
@@ -14,9 +20,11 @@ _FAMILY_INSTRUCTIONS = (
     "Unified codex-agy-family MCP (2x2 Antigravity <-> Codex CLI & Desktop GUI bridge).\n"
     "Naming convention: <target>_<surface>_<action>.\n"
     "- Codex CLI (governed sub-agent): codex_cli_discuss_and_review, codex_cli_implement.\n"
-    "- Codex GUI / shared thread: codex_gui_list_threads, codex_gui_queue_message, codex_gui_get_latest_reply.\n"
+    "- Codex GUI / shared thread: codex_gui_list_threads, codex_gui_queue_message, codex_gui_start_thread, codex_gui_get_latest_reply.\n"
     "- Antigravity CLI (sub-agent): agy_cli_send (tags [from-codex], supports conversation_id resume).\n"
     "- Antigravity Desktop GUI: agy_gui_list_conversations, agy_gui_send_message, agy_gui_get_receipt.\n"
+    "Opt-in Antigravity peer mode (FAMILY_AGY_PEER=1 + FAMILY_DESKTOP=1 + FAMILY_AGY_CONVERSATIONS): "
+    "allows sending single-hop [from-agy] messages only to allowlisted IDLE peer conversations (never self).\n"
     "Desktop messages run under the receiving client permissions. Never forward automatically.\n"
 )
 
@@ -36,6 +44,33 @@ def create_mcp_server(
         raise ValueError(f"Unsupported role: {role!r}")
 
     mcp = MCPServer("codex-agy-family", instructions=_FAMILY_INSTRUCTIONS + instructions)
+    _read_only_ann = (
+        ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+        if ToolAnnotations is not None
+        else None
+    )
+    _codex_queue_ann = (
+        ToolAnnotations(
+            title="Queue Codex Thread Message",
+            readOnlyHint=False,
+            destructiveHint=True,
+            idempotentHint=False,
+            openWorldHint=False,
+        )
+        if ToolAnnotations is not None
+        else None
+    )
+    _codex_start_ann = (
+        ToolAnnotations(
+            title="Start New Codex Desktop Thread",
+            readOnlyHint=False,
+            destructiveHint=True,
+            idempotentHint=False,
+            openWorldHint=False,
+        )
+        if ToolAnnotations is not None
+        else None
+    )
 
     if role in ("all", "antigravity"):
         if service is None:
@@ -111,7 +146,7 @@ def create_mcp_server(
                 progress_cb=progress_cb,
             )
 
-        @mcp.tool()
+        @mcp.tool(annotations=_read_only_ann)
         async def codex_gui_list_threads(
             limit: int = 20,
             include_subagents: bool = False,
@@ -119,14 +154,25 @@ def create_mcp_server(
         ) -> dict[str, Any]:
             """List recent non-archived Codex Desktop/TUI threads from local read-only state DB."""
             access.require_desktop()
-            return await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 codex_queue.list_threads,
                 limit=limit,
                 include_subagents=include_subagents,
                 cwd_filter=cwd_filter,
             )
+            if isinstance(result, dict) and isinstance(result.get("threads"), list):
+                annotated = []
+                for item in result["threads"]:
+                    if isinstance(item, dict):
+                        tid = item.get("id")
+                        allowed = (tid in access.threads) if access.threads else access.uses_client_confirm()
+                        annotated.append({**item, "allowed": allowed})
+                    else:
+                        annotated.append(item)
+                return {**result, "threads": annotated}
+            return result
 
-        @mcp.tool()
+        @mcp.tool(annotations=_codex_queue_ann)
         async def codex_gui_queue_message(
             thread: str,
             message: str,
@@ -150,7 +196,29 @@ def create_mcp_server(
                 codex_bin=codex_bin,
             )
 
-        @mcp.tool()
+        @mcp.tool(annotations=_codex_start_ann)
+        async def codex_gui_start_thread(
+            message: str,
+            cwd: str | None = None,
+            model: str | None = None,
+            wait_for_reply: bool = False,
+            auto_start_daemon: bool = True,
+            timeout_sec: int = 60,
+        ) -> dict[str, Any]:
+            """Start a new Codex Desktop thread and send an initial `[from-agy]` message."""
+            access.require_start_thread()
+            return await asyncio.to_thread(
+                codex_queue.start_thread,
+                message=message,
+                cwd=cwd,
+                model=model,
+                wait_for_reply=wait_for_reply,
+                auto_start_daemon=auto_start_daemon,
+                timeout_sec=float(timeout_sec),
+                codex_bin=codex_bin,
+            )
+
+        @mcp.tool(annotations=_read_only_ann)
         async def codex_gui_get_latest_reply(
             thread: str,
             after_ordinal: int | None = None,
@@ -185,13 +253,47 @@ def create_mcp_server(
                 cwd=getattr(service, "root", None),
             )
 
-        @mcp.tool()
+    if role in ("all", "codex") or (role == "antigravity" and access.agy_peer):
+        is_agy_peer = role == "antigravity"
+        owned_msg_ids: set[str] = set()
+        _send_ann = (
+            ToolAnnotations(
+                title="Send Antigravity Conversation Message",
+                readOnlyHint=False,
+                destructiveHint=True,
+                idempotentHint=False,
+                openWorldHint=False,
+            )
+            if ToolAnnotations is not None
+            else None
+        )
+
+        @mcp.tool(annotations=_read_only_ann)
         async def agy_gui_list_conversations() -> dict[str, Any]:
             """List recent non-archived Antigravity Desktop GUI conversations and sidecar health."""
             access.require_desktop()
-            return await asyncio.to_thread(agy_gui_client.list_conversations)
+            if is_agy_peer and not access.agy_peer:
+                raise PermissionError("Antigravity peer messaging disabled by the local operator")
+            result = await asyncio.to_thread(agy_gui_client.list_conversations)
+            if is_agy_peer and isinstance(result, dict) and isinstance(result.get("conversations"), list):
+                caller_cid = (os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip()
+                annotated = []
+                for item in result["conversations"]:
+                    if isinstance(item, dict):
+                        cid = item.get("id")
+                        is_self = bool(caller_cid and cid == caller_cid)
+                        allowed = (cid in access.conversations) if access.conversations else (access.uses_client_confirm() and not is_self)
+                        annotated.append({
+                            **item,
+                            "allowed": allowed,
+                            "is_self": is_self,
+                        })
+                    else:
+                        annotated.append(item)
+                return {**result, "conversations": annotated}
+            return result
 
-        @mcp.tool()
+        @mcp.tool(annotations=_send_ann)
         async def agy_gui_send_message(
             conversation_id: str,
             content: str,
@@ -200,25 +302,51 @@ def create_mcp_server(
             wait_for_reply: bool = False,
             timeout_sec: int = 120,
         ) -> dict[str, Any]:
-            """Inject a `[from-codex]` message into a live Antigravity Desktop GUI conversation."""
-            access.require_conversation(conversation_id)
-            return await asyncio.to_thread(
-                agy_gui_client.send_message,
-                conversation_id=conversation_id,
-                content=content,
-                title=title,
-                model=model,
-                wait_for_reply=wait_for_reply,
-                timeout_sec=float(timeout_sec),
-            )
+            """Inject a message into a live Antigravity Desktop GUI conversation."""
+            if is_agy_peer:
+                access.require_agy_peer(conversation_id)
+                caller_cid = (os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip() or None
+                res = await asyncio.to_thread(
+                    agy_gui_client.send_message,
+                    conversation_id=conversation_id,
+                    content=content,
+                    title=title,
+                    model=model,
+                    wait_for_reply=wait_for_reply,
+                    timeout_sec=float(timeout_sec),
+                    sender="agy",
+                    source_conversation_id=caller_cid,
+                    require_idle=True,
+                    hop=1,
+                    max_hops=1,
+                )
+            else:
+                access.require_conversation(conversation_id)
+                res = await asyncio.to_thread(
+                    agy_gui_client.send_message,
+                    conversation_id=conversation_id,
+                    content=content,
+                    title=title,
+                    model=model,
+                    wait_for_reply=wait_for_reply,
+                    timeout_sec=float(timeout_sec),
+                )
+            if isinstance(res, dict) and isinstance(res.get("msg_id"), str) and res["msg_id"]:
+                owned_msg_ids.add(res["msg_id"])
+            return res
 
-        @mcp.tool()
+        @mcp.tool(annotations=_read_only_ann)
         async def agy_gui_get_receipt(msg_id: str) -> dict[str, Any]:
             """Fetch the delivery receipt or correlated reply for an Antigravity GUI message."""
             access.require_desktop()
+            if access.uses_client_confirm() and not access.conversations and msg_id not in owned_msg_ids:
+                raise PermissionError("Receipt not owned by this MCP session")
             result = await asyncio.to_thread(agy_gui_client.get_receipt, msg_id)
             if result.get("found") is not False:
-                access.require_conversation(result.get("conversation_id"))
+                if is_agy_peer:
+                    access.require_agy_peer(result.get("conversation_id"))
+                else:
+                    access.require_conversation(result.get("conversation_id"))
             return result
 
     return mcp

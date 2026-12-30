@@ -329,3 +329,142 @@ def test_end_to_end_correlated_reply(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_inbox_default_logs_are_user_local_and_outside_queue():
     assert daemon_mod.DEFAULT_LOG_DIR.is_relative_to(Path.home())
     assert not daemon_mod.DEFAULT_LOG_DIR.is_relative_to(daemon_mod.DEFAULT_INBOX_DIR)
+
+
+def test_agy_peer_client_and_daemon_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from codex_agy_family.access import Access
+
+    # Client-side loop & self-send guards.
+    self_res = client_mod.send_message(
+        "conv-self-1111", "ping", sender="agy", source_conversation_id="conv-self-1111", require_idle=True
+    )
+    assert self_res["status"] == "loop_blocked"
+
+    fwd_res = client_mod.send_message(
+        "conv-peer-2222", "[from-agy id=msg_1 hop=1] forwarded", sender="agy", source_conversation_id="conv-self-1111"
+    )
+    assert fwd_res["status"] == "loop_blocked"
+
+    codex_fwd = client_mod.send_message(
+        "conv-peer-2222", "[from-codex id=msg_2] forwarded", sender="agy", source_conversation_id="conv-self-1111"
+    )
+    assert codex_fwd["status"] == "loop_blocked"
+
+    hop_res = client_mod.send_message(
+        "conv-peer-2222", "hello", sender="agy", source_conversation_id="conv-self-1111", hop=2, max_hops=2
+    )
+    assert hop_res["status"] == "loop_blocked"
+
+    # Daemon-side message formatting & hop guard.
+    formatted, marker = daemon_mod.format_codex_message("请收尾提交", "msg_agy_1", sender="agy", hop=1, max_hops=1)
+    assert marker == "[from-agy id=msg_agy_1 hop=1]"
+    assert formatted == "[from-agy id=msg_agy_1 hop=1] 请收尾提交"
+    with pytest.raises(ValueError, match="Multi-hop"):
+        daemon_mod.format_codex_message("hi", "msg_agy_2", sender="agy", hop=2, max_hops=2)
+    with pytest.raises(ValueError, match="forwarding"):
+        daemon_mod.format_codex_message("[from-agy id=old hop=1] hi", "msg_agy_3", sender="agy")
+
+    # End-to-end daemon test: target_busy when RUN_STATE_RUNNING, and succeeds when RUN_STATE_IDLE.
+    base_dir = tmp_path / "queue"
+    app_data_dir = tmp_path / "antigravity"
+    conv_id = "293e2237-0000-4000-8000-000000000001"
+    full_path, _ = daemon_mod.resolve_transcript_paths(app_data_dir, conv_id)
+    full_path.parent.mkdir(parents=True)
+    full_path.write_text("", encoding="utf-8")
+
+    fake_exe = tmp_path / "language_server.exe"
+    fake_exe.write_text("stub", encoding="utf-8")
+    access = Access(True, frozenset(), frozenset({conv_id}), agy_peer=True)
+
+    # 1) Busy target -> target_busy receipt, subprocess never invoked.
+    dispatched: list[list[str]] = []
+    monkeypatch.setattr(daemon_mod.subprocess, "run", lambda cmd, **kw: dispatched.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+
+    busy_client = FakeConversationClient(states=["RUN_STATE_RUNNING"], conversations=[{"id": conv_id, "run_state": "RUN_STATE_RUNNING"}])
+    d_busy = daemon_mod.AgyInboxDaemon(
+        base_dir=base_dir, app_data_dir=app_data_dir, agentapi_exe=str(fake_exe),
+        conv_client=busy_client, logger=logging.getLogger("test_agy_peer_busy"),
+        poll_interval_sec=0.05, stabilize_sec=0.05,
+    )
+    d_busy.access = access
+    req_busy = base_dir / "inbox" / "msg_busy_001.json"
+    daemon_mod.atomic_write_json(req_busy, {
+        "msg_id": "msg_busy_001", "action": "send_message", "conversation_id": conv_id,
+        "content": "please finish", "sender": "agy", "source_conversation_id": "f1bbdbf9-0000-4000-8000-000000000000",
+        "require_idle": True, "hop": 1, "max_hops": 1, "wait_for_reply": False,
+    })
+    claimed_busy = d_busy._claim_exclusively(req_busy)
+    assert claimed_busy is not None
+    d_busy.process_file(claimed_busy)
+    d_busy.stop()
+    busy_receipt = client_mod.get_receipt("msg_busy_001", base_dir=base_dir)
+    assert busy_receipt["status"] == "target_busy" and busy_receipt["delivered"] is False
+    assert dispatched == []
+
+    # 2) Idle target -> dispatched with [from-agy id=... hop=1] marker.
+    idle_client = FakeConversationClient(states=["RUN_STATE_IDLE"], conversations=[{"id": conv_id, "run_state": "RUN_STATE_IDLE"}])
+    d_idle = daemon_mod.AgyInboxDaemon(
+        base_dir=base_dir, app_data_dir=app_data_dir, agentapi_exe=str(fake_exe),
+        conv_client=idle_client, logger=logging.getLogger("test_agy_peer_idle"),
+        poll_interval_sec=0.05, stabilize_sec=0.05,
+    )
+    d_idle.access = access
+    req_idle = base_dir / "inbox" / "msg_idle_001.json"
+    daemon_mod.atomic_write_json(req_idle, {
+        "msg_id": "msg_idle_001", "action": "send_message", "conversation_id": conv_id,
+        "content": "please finish", "sender": "agy", "source_conversation_id": "f1bbdbf9-0000-4000-8000-000000000000",
+        "require_idle": True, "hop": 1, "max_hops": 1, "wait_for_reply": False,
+    })
+    claimed_idle = d_idle._claim_exclusively(req_idle)
+    assert claimed_idle is not None
+    d_idle.process_file(claimed_idle)
+    d_idle.stop()
+    idle_receipt = client_mod.get_receipt("msg_idle_001", base_dir=base_dir)
+    assert idle_receipt["status"] == "sent" and idle_receipt["delivered"] is True
+    assert len(dispatched) == 1
+    assert dispatched[0][-1] == "[from-agy id=msg_idle_001 hop=1] please finish"
+
+
+def test_daemon_client_confirm_mode_handles_top_level_get_conversation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from codex_agy_family.access import Access
+
+    base_dir = tmp_path / "queue"
+    app_data_dir = tmp_path / "antigravity"
+    conv_id = "293e2237-0000-4000-8000-000000000002"
+    full_path, _ = daemon_mod.resolve_transcript_paths(app_data_dir, conv_id)
+    full_path.parent.mkdir(parents=True)
+    full_path.write_text("", encoding="utf-8")
+    fake_exe = tmp_path / "language_server.exe"
+    fake_exe.write_text("stub", encoding="utf-8")
+
+    client_access = Access(True, frozenset(), frozenset(), agy_peer=True, confirm_mode="client")
+    dispatched: list[list[str]] = []
+    monkeypatch.setattr(daemon_mod.subprocess, "run", lambda cmd, **kw: dispatched.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+
+    class TopLevelConvClient:
+        def is_configured(self):
+            return True
+
+        def get_conversation(self, cid):
+            return {
+                "id": cid,
+                "annotations": {"title": "Live Top-Level Title"},
+                "state": {"runState": "RUN_STATE_IDLE"},
+            }
+
+    d_top = daemon_mod.AgyInboxDaemon(
+        base_dir=base_dir, app_data_dir=app_data_dir, agentapi_exe=str(fake_exe),
+        conv_client=TopLevelConvClient(), logger=logging.getLogger("test_top_level"),
+        poll_interval_sec=0.05, stabilize_sec=0.05,
+    )
+    d_top.access = client_access
+    req_path = base_dir / "inbox" / "msg_top_001.json"
+    daemon_mod.atomic_write_json(req_path, {
+        "msg_id": "msg_top_001", "action": "send_message", "conversation_id": conv_id,
+        "content": "hello", "sender": "agy", "source_conversation_id": "f1bbdbf9-0000-4000-8000-000000000000",
+        "require_idle": True, "hop": 1, "max_hops": 1,
+    })
+    d_top.process_file(d_top._claim_exclusively(req_path))
+    rec = client_mod.get_receipt("msg_top_001", base_dir=base_dir)
+    assert rec["status"] == "sent" and rec["delivered"] is True
+    assert len(dispatched) == 1

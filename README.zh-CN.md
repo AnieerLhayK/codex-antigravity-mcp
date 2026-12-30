@@ -7,7 +7,12 @@
 
 ## SDK 兼容性
 
-0.1.3 支持 MCP Python SDK 1.12 及以上的 1.x 版本和 2.x。升级时请进入已审查的
+0.2.1 支持 MCP Python SDK 1.12 及以上的 1.x 版本和 2.x，并为 `--role antigravity`
+与桌面投递新增默认关闭的同端会话互发及客户端内置审批能力（推荐通过
+`family-pair peer-install` 一次性安装独立服务 `family-confirm`，无需手填静态 UUID
+白名单，由客户端对话框内置 MCP 权限卡片逐次确认，支持 `peer-remove` 一键卸载；
+如仍需静态白名单，可显式设置 `FAMILY_AGY_CONVERSATIONS` 作为上限，内置禁止自发、
+单跳防环与目标仅限 `IDLE` 校验）。升级时请进入已审查的
 发行版源码目录，使用客户端原有的虚拟环境。需要指定主版本时，选择下列一条命令。
 
     .\.venv\Scripts\python.exe -m pip install --upgrade . "mcp>=1.12,<2"

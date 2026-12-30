@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1
+
+- Confirm each desktop send in the MCP client. Use `family-pair peer-install`
+  to set up client approval by default and `peer-remove` to remove the service.
+- Read top-level `GetConversation` responses when checking conversation state.
+- Preserve UTF-8 text in approval requests and remove the unused tkinter dialog.
+
+## 0.2.0
+
+Added opt-in allowlisted Antigravity-to-Antigravity desktop messaging for
+`--role antigravity` (`FAMILY_AGY_PEER=1` alongside `FAMILY_DESKTOP=1` and
+`FAMILY_AGY_CONVERSATIONS`). Enforces strict conversation allowlists, blocks
+self-sends, tags relays with `[from-agy id=... hop=1]` with a hard single-hop
+forwarding guard, and verifies live `RUN_STATE_IDLE` before dispatch.
+
 ## 0.1.3
 
 Support MCP Python SDK 1.x (1.12 or newer) and 2.x across the main server,
