@@ -7,7 +7,7 @@
 
 ## SDK 兼容性
 
-0.2.1 支持 MCP Python SDK 1.12 及以上的 1.x 版本和 2.x，并为 `--role antigravity`
+0.2.2 支持 MCP Python SDK 1.12 及以上的 1.x 版本和 2.x，并为 `--role antigravity`
 与桌面投递新增默认关闭的同端会话互发及客户端内置审批能力（推荐通过
 `family-pair peer-install` 一次性安装独立服务 `family-confirm`，无需手填静态 UUID
 白名单，由客户端对话框内置 MCP 权限卡片逐次确认，支持 `peer-remove` 一键卸载；

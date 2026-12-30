@@ -9,6 +9,16 @@ from codex_agy_family import server, tools
 from codex_agy_family.access import Access
 
 
+def assert_tool_hints(tool, *, read_only):
+    # SDK 2 uses snake_case attributes. Both SDKs expose the same MCP wire keys.
+    assert tool.annotations is not None
+    hints = tool.annotations.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    assert hints["readOnlyHint"] is read_only
+    assert hints["destructiveHint"] is (not read_only)
+    assert hints["idempotentHint"] is read_only
+    assert hints["openWorldHint"] is False
+
+
 def payload(result):
     # 1.x returns a content/payload tuple, 2.x a CallToolResult.
     return result[1] if isinstance(result, tuple) else result.structured_content
@@ -204,10 +214,8 @@ def test_client_confirm_mode_access_matrix_receipt_ownership_and_annotations(tmp
     # Send tool advertises destructiveHint=True so MCP clients show inline approval cards;
     # list/receipt tools advertise readOnlyHint=True.
     listed_tools = {t.name: t for t in asyncio.run(app.list_tools())}
-    send_ann = listed_tools["agy_gui_send_message"].annotations
-    list_ann = listed_tools["agy_gui_list_conversations"].annotations
-    assert send_ann is not None and send_ann.destructiveHint is True and send_ann.readOnlyHint is False
-    assert list_ann is not None and list_ann.readOnlyHint is True and list_ann.destructiveHint is False
+    assert_tool_hints(listed_tools["agy_gui_send_message"], read_only=False)
+    assert_tool_hints(listed_tools["agy_gui_list_conversations"], read_only=True)
 
     monkeypatch.setattr(
         tools.agy_gui_client,
@@ -257,10 +265,10 @@ def test_codex_gui_client_confirm_and_start_thread(tmp_path, monkeypatch):
     service = server.Standalone(project=tmp_path)
     app = tools.create_mcp_server(service, role="antigravity", access=client_access)
     listed_tools = {t.name: t for t in asyncio.run(app.list_tools())}
-    assert listed_tools["codex_gui_queue_message"].annotations.destructiveHint is True
-    assert listed_tools["codex_gui_start_thread"].annotations.destructiveHint is True
-    assert listed_tools["codex_gui_list_threads"].annotations.readOnlyHint is True
-    assert listed_tools["codex_gui_get_latest_reply"].annotations.readOnlyHint is True
+    assert_tool_hints(listed_tools["codex_gui_queue_message"], read_only=False)
+    assert_tool_hints(listed_tools["codex_gui_start_thread"], read_only=False)
+    assert_tool_hints(listed_tools["codex_gui_list_threads"], read_only=True)
+    assert_tool_hints(listed_tools["codex_gui_get_latest_reply"], read_only=True)
 
     monkeypatch.setattr(
         tools.codex_queue,

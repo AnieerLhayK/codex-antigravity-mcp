@@ -32,7 +32,7 @@ client settings). Remove it anytime with:
 
 ## SDK compatibility
 
-Version 0.2.1 supports MCP Python SDK 1.12 through 1.x and 2.x. To upgrade
+Version 0.2.2 supports MCP Python SDK 1.12 through 1.x and 2.x. To upgrade
 from a reviewed release checkout, use the same virtual environment as your
 clients. Choose one command if you need a specific SDK major.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+Verify tool annotations using the MCP wire names on Python SDK 1.x and 2.x.
+The tests now check all four hints for each of six desktop tools, including
+explicit false values. Runtime approval behavior is unchanged.
+
 ## 0.2.1
 
 - Confirm each desktop send in the MCP client. Use `family-pair peer-install`

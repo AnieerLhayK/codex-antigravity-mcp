@@ -649,7 +649,7 @@ def _rpc_start_thread_stdio(
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "initialize",
-                "params": {"clientInfo": {"name": "codex-agy-family", "version": "0.2.1"}},
+                "params": {"clientInfo": {"name": "codex-agy-family", "version": "0.2.2"}},
             }
         )
         _recv_id(1)
