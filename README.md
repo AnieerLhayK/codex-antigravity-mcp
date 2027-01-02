@@ -9,7 +9,7 @@ CLIs and desktop clients.
 | Caller | Destination | Tools |
 | --- | --- | --- |
 | Antigravity | Codex CLI | codex_cli_discuss_and_review, codex_cli_implement |
-| Antigravity | Codex desktop | codex_gui_list_threads, codex_gui_queue_message, codex_gui_get_latest_reply |
+| Antigravity | Codex desktop | codex_gui_list_threads, codex_gui_queue_message, codex_gui_start_thread, codex_gui_get_latest_reply |
 | Codex | Antigravity CLI | agy_cli_send |
 | Codex | Antigravity desktop | agy_gui_list_conversations, agy_gui_send_message, agy_gui_get_receipt |
 | Antigravity (opt-in `FAMILY_AGY_PEER=1`) | IDLE Antigravity desktop (allowlist or `FAMILY_CONFIRM=client`) | agy_gui_list_conversations, agy_gui_send_message, agy_gui_get_receipt |
@@ -23,10 +23,11 @@ PowerShell window:
     .\.venv\Scripts\family-pair.exe peer-install
 
 This installs a separate `family-confirm` entry alongside any existing
-`family-pair` setup with `FAMILY_CONFIRM=client`. `agy_gui_send_message`
-advertises `destructiveHint: true` so your MCP client displays its native
-in-chat approval card before each send (keep the tool set to "Ask" in your
-client settings). Remove it anytime with:
+`family-pair` setup with `FAMILY_CONFIRM=client`. `agy_gui_send_message`,
+`codex_gui_queue_message`, and `codex_gui_start_thread` advertise
+`destructiveHint: true` so your MCP client displays its native in-chat approval
+card before each send or new thread launch (keep these tools set to "Ask" in
+your client settings). Remove it anytime with:
 
     .\.venv\Scripts\family-pair.exe peer-remove
 

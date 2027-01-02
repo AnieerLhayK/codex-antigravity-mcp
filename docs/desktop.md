@@ -43,9 +43,18 @@ install the separate `family-confirm` service once:
     .\.venv\Scripts\family-pair.exe peer-install
 
 Enable **Family Confirm** under Antigravity Sidecars and reload both clients.
-`agy_gui_send_message` advertises `destructiveHint: true` and `readOnlyHint:
-false` so Antigravity / Codex renders its native in-chat tool approval card
-before each send (keep the send tool set to "Ask" in your client settings).
+`agy_gui_send_message`, `codex_gui_queue_message`, and `codex_gui_start_thread`
+advertise `destructiveHint: true` and `readOnlyHint: false` so Antigravity /
+Codex renders its native in-chat tool approval card before each send or new
+Codex thread launch (keep these tools set to "Ask" in your client settings).
+Read-only listing and reply/receipt tools advertise `readOnlyHint: true`.
+When `FAMILY_CONFIRM=client` is enabled without a static `FAMILY_CODEX_THREADS`
+allowlist, `codex_gui_queue_message` and `codex_gui_get_latest_reply` accept
+local thread IDs without `remote`/`cd` overrides; setting `FAMILY_CODEX_THREADS`
+restricts existing-thread access only and does not disable `codex_gui_start_thread`
+in client-confirmation mode, where `codex_gui_start_thread` can create a new
+persisted Codex thread via `codex app-server --stdio` and send the initial
+`[from-agy]` turn.
 Self-send blocking requires a known source conversation ID. Set
 `ANTIGRAVITY_CONVERSATION_ID` to the current conversation ID if the client
 does not supply it. Single-hop `[from-agy id=... hop=1]` loop blocking, live
